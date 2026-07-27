@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Literature Review Branching Flow</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 2rem;
+      line-height: 1.5;
+      background: #ffffff;
+      color: #222222;
+    }
+    main {
+      max-width: 1100px;
+      margin: 0 auto;
+    }
+    section {
+      margin: 2rem 0;
+      padding: 1rem;
+      border: 1px solid #dddddd;
+      border-radius: 8px;
+    }
+    .mermaid {
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Literature Review Branching Flow</h1>
+  <section>
+  <h2>Branching Literature Review Workflow</h2>
+  <pre class="mermaid">
+flowchart TD
+A[Start Literature Review] --&gt; B{Define question first?}
+B --&gt;|Yes| C[Focused Question]
+B --&gt;|No| D[Search Immediately]
+D --&gt; E[Too many irrelevant results]
+E --&gt; C
+C --&gt; F[Develop Search Strategy]
+F --&gt; G{Search multiple databases?}
+G --&gt;|Yes| H[Broader Evidence Base]
+G --&gt;|No| I[Limited Evidence Base]
+H --&gt; J[Screen Titles and Abstracts]
+I --&gt; J
+J --&gt; K{Apply inclusion criteria?}
+K --&gt;|Yes| L[Relevant Studies]
+K --&gt;|No| M[Mixed Quality Evidence]
+L --&gt; N[Critical Appraisal]
+M --&gt; N
+N --&gt; O{Assess risk of bias?}
+O --&gt;|Yes| P[Higher Confidence]
+O --&gt;|No| Q[Lower Confidence]
+P --&gt; R[Synthesis]
+Q --&gt; R
+R --&gt; S[Conclusion]
+  </pre>
+</section><section>
+  <h2>Simple Linear Version</h2>
+  <pre class="mermaid">
+flowchart LR
+Start[Start] --&gt; Question[Define question]
+Question --&gt; Search[Search strategy]
+Search --&gt; Screen[Screen studies]
+Screen --&gt; Appraise[Critical appraisal]
+Appraise --&gt; Synthesize[Synthesis]
+Synthesize --&gt; End[Conclusion]
+  </pre>
+</section>
+</main>
+<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: true });
+</script>
+</body>
+</html>
