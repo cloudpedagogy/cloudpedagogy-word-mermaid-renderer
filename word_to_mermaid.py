@@ -33,6 +33,7 @@ Glob mode:
 from __future__ import annotations
 
 import argparse
+import glob
 import html
 import re
 import sys
@@ -50,16 +51,43 @@ except ImportError:
     raise
 
 
-HEADING_RE = re.compile(r"<h([1-6])>(.*?)</h\1>", re.IGNORECASE | re.DOTALL)
-BLOCK_RE = re.compile(r"(<h[1-6]>.*?</h[1-6]>)", re.IGNORECASE | re.DOTALL)
+HEADING_RE = re.compile(r"<h([1-6])(?:\s+[^>]*)?>(.*?)</h\1>", re.IGNORECASE | re.DOTALL)
+BLOCK_RE = re.compile(r"(<h[1-6](?:\s+[^>]*)?>.*?</h[1-6]>)", re.IGNORECASE | re.DOTALL)
+
+MERMAID_DIAGRAM_TYPES: tuple[str, ...] = (
+    "flowchart",
+    "flowchart-elk",
+    "graph",
+    "sequencediagram",
+    "classdiagram",
+    "statediagram",
+    "statediagram-v2",
+    "erdiagram",
+    "journey",
+    "gantt",
+    "pie",
+    "mindmap",
+    "timeline",
+    "quadrantchart",
+    "requirementdiagram",
+    "gitgraph",
+    "sankey-beta",
+    "block-beta",
+    "packet-beta",
+    "architecture-beta",
+    "xychart-beta",
+    "kanban",
+    "c4context",
+    "c4container",
+    "c4component",
+    "c4dynamic",
+    "c4deployment",
+)
 
 
 def clean_text(value: str) -> str:
-    value = value.replace("&amp;", "&")
-    value = value.replace("&lt;", "<")
-    value = value.replace("&gt;", ">")
-    value = value.replace("&quot;", '"')
-    value = value.replace("&#x27;", "'")
+    value = html.unescape(value)
+    value = value.replace("\xa0", " ")
     value = value.replace("\r\n", "\n").replace("\r", "\n")
     value = re.sub(r"\n{3,}", "\n\n", value)
     return value.strip()
@@ -85,8 +113,11 @@ def slugify(value: str) -> str:
 
 
 def convert_docx_to_html(docx_path: Path) -> str:
-    with docx_path.open("rb") as docx_file:
-        result = mammoth.convert_to_html(docx_file)
+    try:
+        with docx_path.open("rb") as docx_file:
+            result = mammoth.convert_to_html(docx_file)
+    except Exception as exc:
+        raise ValueError(f"Failed to read Word document {docx_path}: {exc}") from exc
 
     if result.messages:
         print(f"\nMammoth messages for {docx_path}:")
@@ -175,18 +206,61 @@ def extract_mermaid_diagrams(docx_path: Path) -> tuple[str, list[tuple[str, str]
 
 def ensure_mermaid_header(code: str) -> str:
     stripped = code.strip()
-    first_line = stripped.splitlines()[0].strip() if stripped else ""
-    mermaid_starts = (
-        "flowchart", "graph", "sequenceDiagram", "classDiagram", "stateDiagram",
-        "stateDiagram-v2", "erDiagram", "journey", "gantt", "pie", "mindmap",
-        "timeline", "quadrantChart", "requirementDiagram", "gitGraph"
-    )
-    if first_line.startswith(mermaid_starts):
-        return stripped
-    return "flowchart TD\n" + stripped
+    if not stripped:
+        return "flowchart TD\n"
+
+    lines = stripped.splitlines()
+    idx = 0
+    n = len(lines)
+
+    # Check for YAML frontmatter block (starts with ---)
+    if lines[0].strip().startswith("---"):
+        idx = 1
+        while idx < n and not lines[idx].strip().startswith("---"):
+            idx += 1
+        if idx < n:
+            idx += 1  # past the closing --- line
+
+    # Skip comments, directives, and empty lines
+    insert_idx = idx
+    while idx < n:
+        line_s = lines[idx].strip()
+        if not line_s or line_s.startswith("%%"):
+            idx += 1
+            insert_idx = idx
+        else:
+            break
+
+    if idx < n:
+        first_semantic = lines[idx].strip().lower()
+        for dt in MERMAID_DIAGRAM_TYPES:
+            if first_semantic.startswith(dt):
+                return stripped
+
+    # No known diagram type found: insert flowchart TD before first semantic line
+    lines.insert(insert_idx, "flowchart TD")
+    return "\n".join(lines)
 
 
-def html_page(title: str, diagrams: list[tuple[str, str]]) -> str:
+def get_mermaid_js(vendor_path: Path | None = None) -> str | None:
+    if vendor_path is not None:
+        vpath = Path(vendor_path)
+        if vpath.is_file():
+            return vpath.read_text(encoding="utf-8")
+        return None
+
+    vendor_js = Path(__file__).resolve().parent / "vendor" / "mermaid.min.js"
+    if vendor_js.is_file():
+        return vendor_js.read_text(encoding="utf-8")
+    return None
+
+
+def html_page(
+    title: str,
+    diagrams: list[tuple[str, str]],
+    offline: bool = False,
+    vendor_path: Path | None = None,
+) -> str:
     diagram_blocks = []
     for diagram_title, code in diagrams:
         diagram_blocks.append(
@@ -195,6 +269,26 @@ def html_page(title: str, diagrams: list[tuple[str, str]]) -> str:
             f"  <pre class=\"mermaid\">\n{html.escape(ensure_mermaid_header(code))}\n  </pre>\n"
             f"</section>"
         )
+
+    if offline:
+        mermaid_js = get_mermaid_js(vendor_path)
+        if mermaid_js:
+            script_block = (
+                f"<script>{mermaid_js}</script>\n"
+                f"<script>\n"
+                f"  mermaid.initialize({{ startOnLoad: true }});\n"
+                f"</script>"
+            )
+        else:
+            script_block = """<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: true });
+</script>"""
+    else:
+        script_block = """<script type="module">
+  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({ startOnLoad: true });
+</script>"""
 
     return f"""<!doctype html>
 <html lang="en">
@@ -230,37 +324,64 @@ def html_page(title: str, diagrams: list[tuple[str, str]]) -> str:
   <h1>{html.escape(title)}</h1>
   {''.join(diagram_blocks)}
 </main>
-<script type="module">
-  import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
-  mermaid.initialize({{ startOnLoad: true }});
-</script>
+{script_block}
 </body>
 </html>
 """
 
 
-def convert_one(input_path: Path, output_dir: Path, make_html: bool = False, overwrite: bool = True) -> None:
+def convert_one(
+    input_path: Path,
+    output_dir: Path,
+    make_html: bool = False,
+    overwrite: bool = True,
+    offline: bool = False,
+    vendor_path: Path | None = None,
+) -> None:
     title, diagrams = extract_mermaid_diagrams(input_path)
 
     target_dir = output_dir / input_path.stem
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    for diagram_title, code in diagrams:
-        output_path = target_dir / f"{slugify(diagram_title)}.mmd"
-        if output_path.exists() and not overwrite:
-            raise FileExistsError(f"Output already exists: {output_path}")
-        output_path.write_text(ensure_mermaid_header(code) + "\n", encoding="utf-8")
-        print(f"Created: {output_path}")
+    # Pre-compute unique filenames for all diagrams to prevent collisions
+    used_slugs: dict[str, int] = {}
+    diagram_outputs: list[tuple[str, Path, str]] = []
 
-    if make_html:
-        html_path = target_dir / "index.html"
-        if html_path.exists() and not overwrite:
+    for diagram_title, code in diagrams:
+        base_slug = slugify(diagram_title)
+        count = used_slugs.get(base_slug, 0) + 1
+        used_slugs[base_slug] = count
+        if count == 1:
+            filename = f"{base_slug}.mmd"
+        else:
+            filename = f"{base_slug}_{count}.mmd"
+        diagram_outputs.append((diagram_title, target_dir / filename, code))
+
+    html_path = target_dir / "index.html" if make_html else None
+
+    # Pre-validation for --no-overwrite to prevent partial output
+    if not overwrite:
+        for _, out_path, _ in diagram_outputs:
+            if out_path.exists():
+                raise FileExistsError(f"Output already exists: {out_path}")
+        if html_path and html_path.exists():
             raise FileExistsError(f"Output already exists: {html_path}")
-        html_path.write_text(html_page(title, diagrams), encoding="utf-8")
+
+    # Write .mmd files
+    for _, out_path, code in diagram_outputs:
+        out_path.write_text(ensure_mermaid_header(code) + "\n", encoding="utf-8")
+        print(f"Created: {out_path}")
+
+    # Write HTML if requested
+    if html_path:
+        html_path.write_text(
+            html_page(title, diagrams, offline=offline, vendor_path=vendor_path),
+            encoding="utf-8",
+        )
         print(f"Created: {html_path}")
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Convert Word .docx files into Mermaid .mmd and HTML files.")
 
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -269,31 +390,64 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument("--output-dir", type=Path, default=Path("output/mermaid"), help="Output directory. Default: output/mermaid")
     parser.add_argument("--html", action="store_true", help="Also create a runnable Mermaid.js index.html page.")
+    parser.add_argument("--offline", action="store_true", help="Generate self-contained offline HTML embedding local Mermaid.js vendor asset.")
+    parser.add_argument("--vendor", type=Path, default=None, help="Path to local mermaid.min.js asset (used with --offline).")
     parser.add_argument("--no-overwrite", action="store_true", help="Do not overwrite existing files.")
 
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-def main() -> None:
-    args = parse_args()
-    overwrite = not args.no_overwrite
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = parse_args(argv)
+        overwrite = not args.no_overwrite
 
-    if args.input:
-        if not args.input.exists():
-            raise FileNotFoundError(f"Input file not found: {args.input}")
-        if args.input.suffix.lower() != ".docx":
-            raise ValueError(f"Input must be a .docx file: {args.input}")
-        convert_one(args.input, args.output_dir, make_html=args.html, overwrite=overwrite)
-        return
+        if args.input:
+            if not args.input.exists():
+                print(f"Error: Input file not found: {args.input}", file=sys.stderr)
+                return 1
+            if args.input.suffix.lower() != ".docx":
+                print(f"Error: Input must be a .docx file: {args.input}", file=sys.stderr)
+                return 1
+            convert_one(
+                args.input,
+                args.output_dir,
+                make_html=args.html,
+                overwrite=overwrite,
+                offline=args.offline,
+                vendor_path=args.vendor,
+            )
+            return 0
 
-    input_paths = sorted(Path().glob(args.input_glob))
-    if not input_paths:
-        raise FileNotFoundError(f"No files matched: {args.input_glob}")
+        matched_strings = sorted(glob.glob(args.input_glob, recursive=True))
+        input_paths = [Path(p) for p in matched_strings]
+        if not input_paths:
+            print(f"Error: No files matched: {args.input_glob}", file=sys.stderr)
+            return 1
 
-    for input_path in input_paths:
-        if input_path.suffix.lower() == ".docx":
-            convert_one(input_path, args.output_dir, make_html=args.html, overwrite=overwrite)
+        docx_paths = [p for p in input_paths if p.suffix.lower() == ".docx"]
+        if not docx_paths:
+            print(f"Error: No .docx files matched pattern: {args.input_glob}", file=sys.stderr)
+            return 1
+
+        for input_path in docx_paths:
+            convert_one(
+                input_path,
+                args.output_dir,
+                make_html=args.html,
+                overwrite=overwrite,
+                offline=args.offline,
+                vendor_path=args.vendor,
+            )
+        return 0
+
+    except (ValueError, FileExistsError, FileNotFoundError) as err:
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
+    except Exception as err:
+        print(f"Unexpected error: {err}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

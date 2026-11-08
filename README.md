@@ -16,8 +16,10 @@ The renderer lets authors define diagram collections in Word using familiar head
 - supports multiple diagrams in one Word document;
 - supports single-file and batch conversion;
 - generates an optional standalone `index.html` page;
+- supports self-contained offline HTML generation via `--offline`;
 - automatically adds `flowchart TD` when a Mermaid diagram type is omitted;
-- creates safe filenames from diagram titles;
+- recognises YAML frontmatter, Mermaid directives, comments, and modern diagram types;
+- creates safe filenames with deterministic collision resolution from diagram titles;
 - creates output directories automatically;
 - supports protection against overwriting existing output.
 
@@ -29,6 +31,9 @@ The renderer lets authors define diagram collections in Word using familiar head
 ├── requirements.txt
 ├── word_to_mermaid.py
 ├── literature_review_mermaid_branching_demo.docx
+├── vendor/
+│   └── mermaid.min.js
+├── tests/
 └── output/
     └── mermaid/
 ```
@@ -37,7 +42,7 @@ The renderer lets authors define diagram collections in Word using familiar head
 
 - Python 3.10 or later
 - [Mammoth](https://github.com/mwilliamson/python-mammoth)
-- an internet connection when viewing the generated HTML page, because it loads Mermaid.js from a CDN
+- an internet connection when viewing the default HTML page (loads Mermaid.js from CDN), or use `--offline` to generate completely self-contained offline pages
 
 The converter does not require Quarto, Node.js or a local Mermaid installation.
 
@@ -114,8 +119,15 @@ The script recognises common Mermaid diagram declarations, including:
 - `quadrantChart`
 - `requirementDiagram`
 - `gitGraph`
+- `sankey-beta`
+- `block-beta`
+- `packet-beta`
+- `architecture-beta`
+- `xychart-beta`
+- `kanban`
+- `C4Context` / `C4Container` / `C4Component` / `C4Dynamic` / `C4Deployment`
 
-If the first line does not contain a recognised diagram declaration, the script automatically adds:
+The converter also inspects past YAML frontmatter (`---`), initialization directives (`%%{...}%%`), and leading comments (`%%`) to detect diagram declarations. If no recognised diagram declaration is found, the script automatically adds:
 
 ```text
 flowchart TD
@@ -212,10 +224,34 @@ python3 word_to_mermaid.py \
 | `--input-glob PATTERN` | Convert multiple matching `.docx` files |
 | `--output-dir PATH` | Output directory; default: `output/mermaid` |
 | `--html` | Also generate a runnable Mermaid.js `index.html` page |
+| `--offline` | Generate self-contained offline HTML embedding local Mermaid.js |
+| `--vendor PATH` | Path to custom `mermaid.min.js` asset (used with `--offline`) |
 | `--no-overwrite` | Refuse to overwrite existing output files |
 | `-h`, `--help` | Display command help |
 
 `--input` and `--input-glob` are mutually exclusive, and one of them is required.
+
+## Offline mode
+
+Use `--offline` alongside `--html` to generate an `index.html` file that embeds the local bundled Mermaid.js library directly:
+
+```bash
+python3 word_to_mermaid.py \
+  --input literature_review_mermaid_branching_demo.docx \
+  --output-dir output/mermaid \
+  --html \
+  --offline
+```
+
+The resulting HTML page can be viewed on an air-gapped or offline computer without any internet connection.
+
+## Running tests
+
+Run the automated test suite using Python's built-in `unittest` framework:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ## How the HTML output works
 
